@@ -4,8 +4,8 @@ use rand::rngs::ThreadRng;
 const START_ADDRESS: u16 = 0x200;
 const FONT_START_ADDRESS: u16 = 0x50;
 const FONT_SIZE: usize = 80;
-const VIDEO_WIDTH: usize = 64;
-const VIDEO_HEIGHT: usize = 32;
+pub const VIDEO_WIDTH: usize = 64;
+pub const VIDEO_HEIGHT: usize = 32;
 
 /// Tipo equivalente a `typedef void (Chip8::*Chip8Func)();` no C++.
 type Chip8Op = fn(&mut Chip8);

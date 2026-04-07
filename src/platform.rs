@@ -1,13 +1,18 @@
-use sdl2::event::Event;
+use std::mem::MaybeUninit;
+
 use sdl2::keyboard::Keycode;
 use sdl2::pixels::PixelFormatEnum;
 use sdl2::render::{Canvas, Texture};
 use sdl2::video::Window;
+use sdl2::EventPump;
 use sdl2::Sdl;
+use sdl2::sys::{self, SDL_Event, SDL_EventType};
 
 /// SDL window, accelerated renderer, and streaming RGBA texture — same roles as the C++ `Platform`.
 pub struct Platform {
     _sdl: Sdl,
+    /// At most one `EventPump` may exist; kept alive for the window lifetime.
+    _event_pump: EventPump,
     canvas: Canvas<Window>,
     texture: Texture,
     texture_pitch: usize,
@@ -47,8 +52,11 @@ impl Platform {
             .checked_mul(4)
             .ok_or_else(|| "texture pitch overflow".to_string())?;
 
+        let event_pump = sdl.event_pump()?;
+
         Ok(Self {
             _sdl: sdl,
+            _event_pump: event_pump,
             canvas,
             texture,
             texture_pitch,
@@ -92,30 +100,36 @@ impl Platform {
     }
 
     /// Drains the event queue; updates `keys` like the C++ `ProcessInput`. Returns `true` if the app should quit.
+    ///
+    /// Uses `SDL_PollEvent` on raw `SDL_Event` so unknown event types from a **newer** system SDL
+    /// (not yet represented in `rust-sdl2`'s `EventType`) are ignored instead of panicking.
     pub fn process_input(&mut self, keys: &mut [u8; 16]) -> Result<bool, String> {
         let mut quit = false;
-        let mut pump = self._sdl.event_pump()?;
+        let mut raw = MaybeUninit::<SDL_Event>::uninit();
 
-        for event in pump.poll_iter() {
-            match event {
-                Event::Quit { .. } => quit = true,
-                Event::KeyDown {
-                    keycode: Some(keycode),
-                    ..
-                } => {
-                    if keycode == Keycode::Escape {
-                        quit = true;
-                    }
-                    if let Some(i) = keycode_to_chip8_index(keycode) {
-                        keys[i] = 1;
+        while unsafe { sys::SDL_PollEvent(raw.as_mut_ptr()) != 0 } {
+            let e = unsafe { raw.assume_init() };
+            let ty = unsafe { e.type_ };
+
+            match ty {
+                t if t == SDL_EventType::SDL_QUIT as u32 => quit = true,
+                t if t == SDL_EventType::SDL_KEYDOWN as u32 => {
+                    let key_ev = unsafe { e.key };
+                    if let Some(keycode) = Keycode::from_i32(key_ev.keysym.sym) {
+                        if keycode == Keycode::Escape {
+                            quit = true;
+                        }
+                        if let Some(i) = keycode_to_chip8_index(keycode) {
+                            keys[i] = 1;
+                        }
                     }
                 }
-                Event::KeyUp {
-                    keycode: Some(keycode),
-                    ..
-                } => {
-                    if let Some(i) = keycode_to_chip8_index(keycode) {
-                        keys[i] = 0;
+                t if t == SDL_EventType::SDL_KEYUP as u32 => {
+                    let key_ev = unsafe { e.key };
+                    if let Some(keycode) = Keycode::from_i32(key_ev.keysym.sym) {
+                        if let Some(i) = keycode_to_chip8_index(keycode) {
+                            keys[i] = 0;
+                        }
                     }
                 }
                 _ => {}
